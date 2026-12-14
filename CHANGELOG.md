@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mention the owner of a test cluster older than three days in the report. The new `owners` value maps the name of an `org-<name>` namespace to a Slack user ID.
+
 ### Fixed
 
 - CI: push the image to the China registry from `sync-china-registry` (`split-china-push: true`).

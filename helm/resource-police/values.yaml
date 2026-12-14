@@ -13,3 +13,9 @@ image:
 slackWebhookEndpoint:
 cortexUserName: "10755"
 cortexPassword:
+
+# Slack user IDs to mention in the report for clusters older than three days.
+# The key is the name of the owner's organization without the "org-" prefix,
+# so "alice" matches the clusters in the namespace "org-alice".
+owners: {}
+#  alice: U01ABCDEF

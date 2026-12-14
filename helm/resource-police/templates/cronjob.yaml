@@ -36,6 +36,14 @@ spec:
                 secretKeyRef:
                   key: slackWebhookEndpoint
                   name: {{ .Values.name }}
+            {{- $owners := list }}
+            {{- range $name, $id := .Values.owners }}
+            {{- $owners = append $owners (printf "%s=%s" $name $id) }}
+            {{- end }}
+            {{- if $owners }}
+            - name: OWNER_SLACK_IDS
+              value: {{ join "," $owners | quote }}
+            {{- end }}
             image: {{ include "resourcePolice.containerImage" . | quote }}
             imagePullPolicy: Always
             name: {{ .Values.name }}

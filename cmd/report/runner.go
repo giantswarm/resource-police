@@ -40,6 +40,11 @@ func (r *runner) Run(cmd *cobra.Command, args []string) error {
 func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) error {
 	var errors []error
 
+	owners, err := report.ParseOwners(r.flag.Owners)
+	if err != nil {
+		return microerror.Mask(err)
+	}
+
 	var clusters []cortex.Cluster
 	{
 		cortexService, err := cortex.New(cortex.Config{
@@ -58,7 +63,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 		}
 	}
 
-	report, err := report.Render(clusters, errors)
+	report, err := report.Render(clusters, errors, owners)
 	if err != nil {
 		return microerror.Mask(err)
 	}

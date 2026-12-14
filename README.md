@@ -1,6 +1,6 @@
 # Resource Police
 
-Informs via Slack about test clusters that may be deleted.
+Informs via Slack about test clusters that may be deleted. Owners of clusters older than three days are mentioned, see [docs/mentions.md](docs/mentions.md).
 
 ## Development
 

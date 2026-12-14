@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"embed"
 	"log"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -19,6 +20,44 @@ import (
 //go:embed template.gotmpl
 var f embed.FS
 
+// namespacePrefix is the prefix of the namespaces that hold the clusters of an
+// organization. A personal organization is named after its owner.
+const namespacePrefix = "org-"
+
+var (
+	slackUserIDPattern = regexp.MustCompile(`^[UW][A-Z0-9]{8,}$`)
+	ownerNamePattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+)
+
+// ParseOwners parses a comma separated list of "name=SLACKUSERID" pairs, for
+// example "alice=U01ABCDEF,bob=U02GHIJKL". The name is the owner's
+// organization name without the "org-" prefix.
+func ParseOwners(s string) (map[string]string, error) {
+	owners := map[string]string{}
+
+	for _, pair := range strings.Split(s, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+
+		name, id, ok := strings.Cut(pair, "=")
+		name = strings.ToLower(strings.TrimSpace(name))
+		id = strings.TrimSpace(id)
+		if !ok || !ownerNamePattern.MatchString(name) || strings.HasPrefix(name, namespacePrefix) || !slackUserIDPattern.MatchString(id) {
+			return nil, microerror.Maskf(invalidOwnersError, "%q is not a valid name=SLACKUSERID pair", pair)
+		}
+
+		if _, exists := owners[name]; exists {
+			return nil, microerror.Maskf(invalidOwnersError, "%q is listed more than once", name)
+		}
+
+		owners[name] = id
+	}
+
+	return owners, nil
+}
+
 type TemplateData struct {
 	Clusters3Days  []cortex.Cluster
 	Clusters1Day   []cortex.Cluster
@@ -27,25 +66,36 @@ type TemplateData struct {
 	Errors         []error
 }
 
-func Render(clusters []cortex.Cluster, errors []error) (string, error) {
+// Render renders the report. Clusters older than three days are followed by a
+// mention of their owner, if the owners map has an entry for the name of the
+// cluster's "org-<name>" namespace.
+func Render(clusters []cortex.Cluster, errors []error, owners map[string]string) (string, error) {
 	log.Println("Rendering report")
 
 	reportTemplate, _ := f.ReadFile("template.gotmpl")
 
-	t := template.Must(template.New("report-template").Parse(string(reportTemplate)))
+	funcs := template.FuncMap{
+		"owner": func(c cortex.Cluster) string {
+			name, ok := strings.CutPrefix(c.NamespaceDescription, namespacePrefix)
+			if !ok {
+				return ""
+			}
+			return owners[strings.ToLower(name)]
+		},
+	}
+
+	t := template.Must(template.New("report-template").Funcs(funcs).Parse(string(reportTemplate)))
 
 	myData := TemplateData{
 		Errors: errors,
 	}
 
-	// Sort by provider and installation name
-	sort.Slice(clusters, func(i, j int) bool {
+	// Sort by provider, then by installation name
+	sort.SliceStable(clusters, func(i, j int) bool {
+		if clusters[i].Provider != clusters[j].Provider {
+			return clusters[i].Provider < clusters[j].Provider
+		}
 		return clusters[i].Installation < clusters[j].Installation
-	})
-
-	// Afterwards sort by provider
-	sort.Slice(clusters, func(i, j int) bool {
-		return clusters[i].Provider < clusters[j].Provider
 	})
 
 	// Group clusters by age
