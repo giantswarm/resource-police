@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Mention the owner of a test cluster older than three days in the report. The new `owners` value maps the name of an `org-<name>` namespace to a Slack user ID.
+- Look the owner up in Slack by the email address `<name>@<domain>` instead of keeping a map. Set `ownerEmailDomain` and `slackLookupToken` (scope `users:read.email`). Entries of `owners` win over the lookup.
 
 ### Fixed
 

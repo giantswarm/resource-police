@@ -58,6 +58,72 @@ func ParseOwners(s string) (map[string]string, error) {
 	return owners, nil
 }
 
+// ownerName returns the name of the owner of a cluster: the name of its
+// "org-<name>" namespace without the prefix, in lowercase. It is empty if the
+// cluster is not in a personal-looking organization namespace.
+func ownerName(c cortex.Cluster) string {
+	name, ok := strings.CutPrefix(c.NamespaceDescription, namespacePrefix)
+	if !ok {
+		return ""
+	}
+	name = strings.ToLower(name)
+	if !ownerNamePattern.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+// isOlderThanThreeDays tells if a cluster is listed under "Please delete these!".
+func isOlderThanThreeDays(c cortex.Cluster, now time.Time) bool {
+	return now.Sub(c.FirstTimestamp) > 3*24*time.Hour
+}
+
+// EmailLookup returns the Slack user ID of the member with the given email
+// address, or an empty string if there is no such member.
+type EmailLookup func(email string) (string, error)
+
+// ResolveOwners returns the explicit owners extended by the owners found by
+// looking up "<name>@<domain>" for every organization that has a cluster older
+// than three days. An explicit entry always wins over a lookup. Names without a
+// Slack user are left out. The lookup stops at the first failure, because a
+// failure like an invalid token or a rate limit affects every later lookup as
+// well. The owners found so far are returned together with that error.
+func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, lookup EmailLookup) (map[string]string, error) {
+	owners := make(map[string]string, len(explicit))
+	for name, id := range explicit {
+		owners[name] = id
+	}
+
+	now := time.Now().UTC()
+	seen := map[string]bool{}
+	var names []string
+	for _, c := range clusters {
+		name := ownerName(c)
+		if name == "" || seen[name] || !isOlderThanThreeDays(c, now) {
+			continue
+		}
+		seen[name] = true
+		if _, ok := owners[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		id, err := lookup(name + "@" + domain)
+		if err != nil {
+			return owners, microerror.Mask(err)
+		}
+		if id == "" {
+			log.Printf("No Slack user found for the organization %s, it is listed without a mention", name)
+			continue
+		}
+		owners[name] = id
+	}
+
+	return owners, nil
+}
+
 type TemplateData struct {
 	Clusters3Days  []cortex.Cluster
 	Clusters1Day   []cortex.Cluster
@@ -76,11 +142,7 @@ func Render(clusters []cortex.Cluster, errors []error, owners map[string]string)
 
 	funcs := template.FuncMap{
 		"owner": func(c cortex.Cluster) string {
-			name, ok := strings.CutPrefix(c.NamespaceDescription, namespacePrefix)
-			if !ok {
-				return ""
-			}
-			return owners[strings.ToLower(name)]
+			return owners[ownerName(c)]
 		},
 	}
 
@@ -103,7 +165,7 @@ func Render(clusters []cortex.Cluster, errors []error, owners map[string]string)
 	now := time.Now().UTC()
 	for i := 0; i < len(clusters); i++ {
 		switch age := now.Sub(clusters[i].FirstTimestamp); {
-		case age > 3*24*time.Hour:
+		case isOlderThanThreeDays(clusters[i], now):
 			myData.Clusters3Days = append(myData.Clusters3Days, clusters[i])
 		case age > 24*time.Hour:
 			myData.Clusters1Day = append(myData.Clusters1Day, clusters[i])

@@ -2,6 +2,8 @@ package report
 
 import (
 	"os"
+	"regexp"
+	"strings"
 
 	"github.com/giantswarm/microerror"
 	"github.com/spf13/cobra"
@@ -15,18 +17,25 @@ const (
 
 	flagSlackWebhookEndpoint = "slack.webhook.endpoint"
 
-	flagOwners = "owners"
+	flagOwners           = "owners"
+	flagOwnerEmailDomain = "owner.email.domain"
+	flagSlackLookupToken = "slack.lookup.token"
 
 	flagCortexEndpoint = "cortex.endpoint.url"
 	flagCortexUsername = "cortex.username"
 	flagCortexPassword = "cortex.password"
 )
 
+// emailDomainPattern matches a plain domain name like "example.com".
+var emailDomainPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
 type flag struct {
 	DryRun bool
 
 	SlackWebhookEndpoint string
 	Owners               string
+	OwnerEmailDomain     string
+	SlackLookupToken     string
 
 	CortexEndpoint string
 	CortexUsername string
@@ -34,9 +43,11 @@ type flag struct {
 }
 
 func (f *flag) Init(cmd *cobra.Command) {
-	cmd.Flags().BoolVar(&f.DryRun, flagDryRun, false, "Set this to print the report to STDOUT and avoid sending it to Slack")
+	cmd.Flags().BoolVar(&f.DryRun, flagDryRun, false, "Set this to print the report to STDOUT and avoid posting it to Slack. Owners are still looked up in Slack if --owner.email.domain is set")
 	cmd.Flags().StringVar(&f.SlackWebhookEndpoint, flagSlackWebhookEndpoint, os.Getenv(env.SlackWebhookEndpoint), "Slack Webhook endpoint for posting messages into channel")
 	cmd.Flags().StringVar(&f.Owners, flagOwners, os.Getenv(env.OwnerSlackIDs), "Comma separated name=SLACKUSERID pairs. Clusters older than three days in the namespace org-<name> are reported with a mention of that user")
+	cmd.Flags().StringVar(&f.OwnerEmailDomain, flagOwnerEmailDomain, os.Getenv(env.OwnerEmailDomain), "Email domain of the owners, in lower case. If set, the owner of the org-<name> namespace of a cluster older than three days is looked up in Slack by <name>@<domain>. Entries of --owners win over the lookup")
+	cmd.Flags().StringVar(&f.SlackLookupToken, flagSlackLookupToken, os.Getenv(env.SlackLookupToken), "Slack token with the users:read.email scope, used for the lookup by email address")
 	cmd.Flags().StringVar(&f.CortexEndpoint, flagCortexEndpoint, "https://prometheus-us-central1.grafana.net/api/prom", "Cortex endpoint URL")
 	cmd.Flags().StringVar(&f.CortexUsername, flagCortexUsername, os.Getenv(env.CortexUserName), "Cortex user ID")
 	cmd.Flags().StringVar(&f.CortexPassword, flagCortexPassword, os.Getenv(env.CortexPassword), "Cortex API token")
@@ -48,6 +59,16 @@ func (f *flag) Validate() error {
 	}
 	if _, err := report.ParseOwners(f.Owners); err != nil {
 		return microerror.Maskf(invalidFlagError, "--%s or %s environment variable is invalid: %s", flagOwners, env.OwnerSlackIDs, err)
+	}
+	if f.OwnerEmailDomain != "" {
+		// A token from a secret file or a YAML block scalar often ends in a newline.
+		f.SlackLookupToken = strings.TrimSpace(f.SlackLookupToken)
+		if !emailDomainPattern.MatchString(f.OwnerEmailDomain) {
+			return microerror.Maskf(invalidFlagError, "--%s or %s environment variable must be a domain name like example.com", flagOwnerEmailDomain, env.OwnerEmailDomain)
+		}
+		if f.SlackLookupToken == "" {
+			return microerror.Maskf(invalidFlagError, "--%s or %s environment variable must not be empty when --%s is set", flagSlackLookupToken, env.SlackLookupToken, flagOwnerEmailDomain)
+		}
 	}
 	if f.CortexEndpoint == "" {
 		return microerror.Maskf(invalidFlagError, "--%s must not be empty", flagCortexEndpoint)

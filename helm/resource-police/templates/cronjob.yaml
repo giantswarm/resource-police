@@ -44,6 +44,15 @@ spec:
             - name: OWNER_SLACK_IDS
               value: {{ join "," $owners | quote }}
             {{- end }}
+            {{- if .Values.ownerEmailDomain }}
+            - name: OWNER_EMAIL_DOMAIN
+              value: {{ .Values.ownerEmailDomain | quote }}
+            - name: SLACK_LOOKUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: slackLookupToken
+                  name: {{ .Values.name }}
+            {{- end }}
             image: {{ include "resourcePolice.containerImage" . | quote }}
             imagePullPolicy: Always
             name: {{ .Values.name }}

@@ -63,6 +63,20 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 		}
 	}
 
+	if r.flag.OwnerEmailDomain != "" {
+		lookup, err := slack.NewLookup(slack.LookupConfig{Token: r.flag.SlackLookupToken})
+		if err != nil {
+			return microerror.Mask(err)
+		}
+
+		// A failed lookup must not stop the report. The clusters are
+		// listed anyway, and the failure is reported in the message.
+		owners, err = report.ResolveOwners(clusters, owners, r.flag.OwnerEmailDomain, lookup.LookupByEmail)
+		if err != nil {
+			errors = append(errors, fmt.Errorf("could not look up the owners in Slack, mentions may be missing: %w", err))
+		}
+	}
+
 	report, err := report.Render(clusters, errors, owners)
 	if err != nil {
 		return microerror.Mask(err)
