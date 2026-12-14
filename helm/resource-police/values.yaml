@@ -22,8 +22,10 @@ owners: {}
 
 # Email domain of the owners, for example "example.com". If set, the owner of a
 # cluster older than three days is looked up in Slack by <name>@<domain>, where
-# <name> is the organization name without the "org-" prefix. Entries of owners
-# win over the lookup. Needs slackLookupToken.
+# <name> is the organization name without the "org-" prefix, then by a Slack
+# name equal to <name>. Entries of owners win over the lookup. Needs
+# slackLookupToken.
 ownerEmailDomain: ""
-# Slack token with the users:read.email scope, only used for the lookup.
+# Slack token with the users:read.email and users:read scopes, only used for
+# the lookup.
 slackLookupToken:

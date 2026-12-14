@@ -71,7 +71,10 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 
 		// A failed lookup must not stop the report. The clusters are
 		// listed anyway, and the failure is reported in the message.
-		owners, err = report.ResolveOwners(clusters, owners, r.flag.OwnerEmailDomain, lookup.LookupByEmail)
+		byHandle := func(handle string) (string, error) {
+			return lookup.FindByHandle(handle, r.flag.OwnerEmailDomain)
+		}
+		owners, err = report.ResolveOwners(clusters, owners, r.flag.OwnerEmailDomain, lookup.LookupByEmail, byHandle)
 		if err != nil {
 			errors = append(errors, fmt.Errorf("could not look up the owners in Slack, mentions may be missing: %w", err))
 		}

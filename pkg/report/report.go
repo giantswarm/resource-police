@@ -5,6 +5,7 @@ package report
 import (
 	"bytes"
 	"embed"
+	"errors"
 	"log"
 	"regexp"
 	"sort"
@@ -79,16 +80,28 @@ func isOlderThanThreeDays(c cortex.Cluster, now time.Time) bool {
 }
 
 // EmailLookup returns the Slack user ID of the member with the given email
-// address, or an empty string if there is no such member.
-type EmailLookup func(email string) (string, error)
+// address. The second result tells if the address belongs to a member at all:
+// a deactivated member is known but has no ID. For an unknown address the ID is
+// empty and the result is false.
+type EmailLookup func(email string) (string, bool, error)
 
-// ResolveOwners returns the explicit owners extended by the owners found by
-// looking up "<name>@<domain>" for every organization that has a cluster older
-// than three days. An explicit entry always wins over a lookup. Names without a
-// Slack user are left out. The lookup stops at the first failure, because a
-// failure like an invalid token or a rate limit affects every later lookup as
-// well. The owners found so far are returned together with that error.
-func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, lookup EmailLookup) (map[string]string, error) {
+// HandleLookup returns the Slack user ID of the one member whose username,
+// display name or real name equals the handle, or an empty string if there is
+// no such member or the handle is ambiguous.
+type HandleLookup func(handle string) (string, error)
+
+// ResolveOwners returns the explicit owners extended by the owners found for
+// every organization that has a cluster older than three days. The owner is
+// the member with the email address "<name>@<domain>". If that address is
+// unknown, the handle lookup is tried with the name, unless it is nil. A
+// deactivated member found by email address is not looked up by name, so the
+// organization is listed without a mention. An explicit entry always wins and
+// is not looked up. Names without a Slack user are left out. A failure of the
+// email lookup stops the resolution, because it affects every later lookup as
+// well. A failure of the handle lookup only ends the handle lookups, since the
+// email lookups may still work. The owners found so far are returned together
+// with the errors.
+func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, lookup EmailLookup, byHandle HandleLookup) (map[string]string, error) {
 	owners := make(map[string]string, len(explicit))
 	for name, id := range explicit {
 		owners[name] = id
@@ -109,19 +122,35 @@ func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain
 	}
 	sort.Strings(names)
 
+	var handleErr error
 	for _, name := range names {
-		id, err := lookup(name + "@" + domain)
+		id, known, err := lookup(name + "@" + domain)
 		if err != nil {
-			return owners, microerror.Mask(err)
+			return owners, errors.Join(handleErr, microerror.Mask(err))
+		}
+		if !known && byHandle != nil {
+			id, err = byHandle(name)
+			if err != nil {
+				handleErr = microerror.Mask(err)
+				byHandle = nil
+				continue
+			}
 		}
 		if id == "" {
-			log.Printf("No Slack user found for the organization %s, it is listed without a mention", name)
+			switch {
+			case known:
+				log.Printf("The Slack member of the organization %s is deactivated or a guest, it is listed without a mention", name)
+			case handleErr != nil:
+				log.Printf("No Slack user has the email address of the organization %s and the lookup by name was skipped after a failure, it is listed without a mention", name)
+			default:
+				log.Printf("No Slack user found for the organization %s, it is listed without a mention", name)
+			}
 			continue
 		}
 		owners[name] = id
 	}
 
-	return owners, nil
+	return owners, handleErr
 }
 
 type TemplateData struct {

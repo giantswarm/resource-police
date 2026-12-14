@@ -3,6 +3,7 @@ package report
 import (
 	"embed"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,9 @@ const (
 	testBobName      = "bob"
 	testBobID        = "U02GHIJKL"
 	testBobEmail     = "bob@example.com"
+	testErinID       = "U03MNOPQR"
+	testErinName     = "erin"
+	testDanaName     = "dana"
 )
 
 func Test_RenderReport(t *testing.T) {
@@ -217,22 +221,23 @@ func Test_ResolveOwners(t *testing.T) {
 	directory := map[string]string{
 		"alice@example.com": testOwnerID,
 		testBobEmail:        testBobID,
-		"erin@example.com":  "U03MNOPQR",
+		"erin@example.com":  testErinID,
 	}
 
 	t.Run("Looks up each organization older than three days once", func(t *testing.T) {
 		var asked []string
-		lookup := func(email string) (string, error) {
+		lookup := func(email string) (string, bool, error) {
 			asked = append(asked, email)
-			return directory[email], nil
+			id := directory[email]
+			return id, id != "", nil
 		}
 
-		owners, err := ResolveOwners(clusters, map[string]string{"erin": "U09EXPLICIT"}, "example.com", lookup)
+		owners, err := ResolveOwners(clusters, map[string]string{testErinName: "U09EXPLICIT"}, "example.com", lookup, nil)
 		if err != nil {
 			t.Fatalf("expected err to be nil, got %s", err)
 		}
 
-		expectedOwners := map[string]string{testOwnerName: testOwnerID, testBobName: testBobID, "erin": "U09EXPLICIT"}
+		expectedOwners := map[string]string{testOwnerName: testOwnerID, testBobName: testBobID, testErinName: "U09EXPLICIT"}
 		if diff := cmp.Diff(expectedOwners, owners); diff != "" {
 			t.Fatalf("owners differ (-want +got):\n%s", diff)
 		}
@@ -247,15 +252,16 @@ func Test_ResolveOwners(t *testing.T) {
 	// The organizations are looked up in sorted order: alice, bob, carol.
 	t.Run("Stops at the first failure and keeps what it found", func(t *testing.T) {
 		calls := 0
-		lookup := func(email string) (string, error) {
+		lookup := func(email string) (string, bool, error) {
 			calls++
 			if email == testBobEmail {
-				return "", errors.New("invalid_auth")
+				return "", false, errors.New("invalid_auth")
 			}
-			return directory[email], nil
+			id := directory[email]
+			return id, id != "", nil
 		}
 
-		owners, err := ResolveOwners(clusters, nil, "example.com", lookup)
+		owners, err := ResolveOwners(clusters, nil, "example.com", lookup, nil)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
 		}
@@ -269,12 +275,96 @@ func Test_ResolveOwners(t *testing.T) {
 
 	t.Run("The explicit owners are not changed", func(t *testing.T) {
 		explicit := map[string]string{"zed": "U04STUVWX"}
-		_, err := ResolveOwners(clusters, explicit, "example.com", func(email string) (string, error) { return directory[email], nil })
+		_, err := ResolveOwners(clusters, explicit, "example.com", func(email string) (string, bool, error) { id := directory[email]; return id, id != "", nil }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(explicit) != 1 {
 			t.Fatalf("explicit owners were modified: %v", explicit)
+		}
+	})
+}
+
+func Test_ResolveOwners_Handle(t *testing.T) {
+	old := time.Now().UTC().Add(-5 * 24 * time.Hour)
+
+	clusters := []cortex.Cluster{
+		{ID: "a1", NamespaceDescription: "org-" + testOwnerName, FirstTimestamp: old},
+		{ID: "z1", NamespaceDescription: "org-" + testDanaName, FirstTimestamp: old},
+		{ID: "n1", NamespaceDescription: "org-nobody", FirstTimestamp: old},
+		{ID: "e1", NamespaceDescription: "org-" + testErinName, FirstTimestamp: old},
+		{ID: "m1", NamespaceDescription: "org-max", FirstTimestamp: old},
+		{ID: "s1", NamespaceDescription: "org-sam", FirstTimestamp: old},
+	}
+
+	// max has left, so the address is known but has no ID. sam is found by email address.
+	email := func(address string) (string, bool, error) {
+		switch address {
+		case testOwnerName + "@example.com":
+			return testOwnerID, true, nil
+		case "max@example.com":
+			return "", true, nil
+		case "sam@example.com":
+			return testBobID, true, nil
+		}
+		return "", false, nil
+	}
+	handles := map[string]string{testOwnerName: "U09WRONG", testDanaName: "U12DANAAA", "max": "U13OTHERR"}
+
+	t.Run("The handle is only tried when the email address is unknown", func(t *testing.T) {
+		var asked []string
+		byHandle := func(handle string) (string, error) {
+			asked = append(asked, handle)
+			return handles[handle], nil
+		}
+
+		owners, err := ResolveOwners(clusters, map[string]string{testErinName: testErinID}, "example.com", email, byHandle)
+		if err != nil {
+			t.Fatalf("expected err to be nil, got %s", err)
+		}
+
+		expected := map[string]string{testOwnerName: testOwnerID, testDanaName: "U12DANAAA", testErinName: testErinID, "sam": testBobID}
+		if diff := cmp.Diff(expected, owners); diff != "" {
+			t.Fatalf("owners differ (-want +got):\n%s", diff)
+		}
+		// A deactivated member (max) is not looked up by name, and an entry of owners (erin) is not looked up at all.
+		if diff := cmp.Diff([]string{testDanaName, "nobody"}, asked); diff != "" {
+			t.Fatalf("handles differ (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("An email failure after a handle failure returns both errors", func(t *testing.T) {
+		failing := func(address string) (string, bool, error) {
+			if address == "sam@example.com" {
+				return "", false, errors.New("ratelimited")
+			}
+			return email(address)
+		}
+		byHandle := func(handle string) (string, error) { return "", errors.New("missing_scope") }
+
+		_, err := ResolveOwners(clusters, nil, "example.com", failing, byHandle)
+		if err == nil || !strings.Contains(err.Error(), "missing_scope") || !strings.Contains(err.Error(), "ratelimited") {
+			t.Fatalf("expected both errors, got %v", err)
+		}
+	})
+
+	t.Run("A failure of the handle lookup does not stop the email lookups", func(t *testing.T) {
+		handleCalls := 0
+		byHandle := func(handle string) (string, error) {
+			handleCalls++
+			return "", errors.New("missing_scope")
+		}
+
+		owners, err := ResolveOwners(clusters, nil, "example.com", email, byHandle)
+		if err == nil {
+			t.Fatal("expected an error, got nil")
+		}
+		if handleCalls != 1 {
+			t.Fatalf("expected the handle lookup to stop after 1 call, got %d", handleCalls)
+		}
+		// sam sorts after the failing names and is still found by email address.
+		if diff := cmp.Diff(map[string]string{testOwnerName: testOwnerID, "sam": testBobID}, owners); diff != "" {
+			t.Fatalf("owners differ (-want +got):\n%s", diff)
 		}
 	})
 }
