@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mention the owner of a test cluster older than three days in the report. The new `owners` value maps the name of an `org-<name>` namespace to a Slack user ID.
+- Look the owner up in Slack instead of keeping a map. Set `ownerEmailDomain` and `slackLookupToken`. The member with the email address `<name>@<domain>` is mentioned. If there is none, the one active member of the domain whose Slack username, display name or real name equals `<name>` is mentioned instead. The token needs the `users:read.email` and `users:read` scopes. Entries of `owners` win over the lookup.
+
 ### Fixed
 
 - CI: push the image to the China registry from `sync-china-registry` (`split-china-push: true`).

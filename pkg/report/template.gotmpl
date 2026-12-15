@@ -2,7 +2,7 @@
 :computer-fire: Test clusters *older than three days* - *Please delete these!*
 
 {{ range  .Clusters3Days -}}
-- `{{ .Provider }}` / `{{ .Installation }}` / `{{ .NamespaceDescription }}` / `{{ .ID }}`
+- `{{ .Provider }}` / `{{ .Installation }}` / `{{ .NamespaceDescription }}` / `{{ .ID }}`{{ with owner . }} - <@{{ . }}>{{ end }}
 {{ end }}
 {{- end }}
 {{ if .Clusters1Day -}}

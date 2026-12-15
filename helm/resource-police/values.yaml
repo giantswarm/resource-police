@@ -13,3 +13,19 @@ image:
 slackWebhookEndpoint:
 cortexUserName: "10755"
 cortexPassword:
+
+# Slack user IDs to mention in the report for clusters older than three days.
+# The key is the name of the owner's organization without the "org-" prefix,
+# so "alice" matches the clusters in the namespace "org-alice".
+owners: {}
+#  alice: U01ABCDEF
+
+# Email domain of the owners, for example "example.com". If set, the owner of a
+# cluster older than three days is looked up in Slack by <name>@<domain>, where
+# <name> is the organization name without the "org-" prefix, then by a Slack
+# name equal to <name>. Entries of owners win over the lookup. Needs
+# slackLookupToken.
+ownerEmailDomain: ""
+# Slack token with the users:read.email and users:read scopes, only used for
+# the lookup.
+slackLookupToken:
