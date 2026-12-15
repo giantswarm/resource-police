@@ -5,7 +5,7 @@ package report
 import (
 	"bytes"
 	"embed"
-	"errors"
+	"fmt"
 	"log"
 	"regexp"
 	"sort"
@@ -91,7 +91,9 @@ type EmailLookup func(email string) (string, bool, error)
 type HandleLookup func(handle string) (string, error)
 
 // ResolveOwners returns the explicit owners extended by the owners found for
-// every organization that has a cluster older than three days. The owner is
+// every organization that has a cluster older than three days at the time now.
+// Pass the same time to Render, so both agree which clusters are listed under
+// "Please delete these!". The owner is
 // the member with the email address "<name>@<domain>". If that address is
 // unknown, the handle lookup is tried with the name, unless it is nil. A
 // deactivated member found by email address is not looked up by name, so the
@@ -101,13 +103,12 @@ type HandleLookup func(handle string) (string, error)
 // well. A failure of the handle lookup only ends the handle lookups, since the
 // email lookups may still work. The owners found so far are returned together
 // with the errors.
-func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, lookup EmailLookup, byHandle HandleLookup) (map[string]string, error) {
+func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, now time.Time, lookup EmailLookup, byHandle HandleLookup) (map[string]string, error) {
 	owners := make(map[string]string, len(explicit))
 	for name, id := range explicit {
 		owners[name] = id
 	}
 
-	now := time.Now().UTC()
 	seen := map[string]bool{}
 	var names []string
 	for _, c := range clusters {
@@ -126,7 +127,11 @@ func ResolveOwners(clusters []cortex.Cluster, explicit map[string]string, domain
 	for _, name := range names {
 		id, known, err := lookup(name + "@" + domain)
 		if err != nil {
-			return owners, errors.Join(handleErr, microerror.Mask(err))
+			if handleErr != nil {
+				// One line, because the error ends up in a bullet of the report.
+				return owners, fmt.Errorf("%w; %w", handleErr, microerror.Mask(err))
+			}
+			return owners, microerror.Mask(err)
 		}
 		if !known && byHandle != nil {
 			id, err = byHandle(name)
@@ -163,8 +168,8 @@ type TemplateData struct {
 
 // Render renders the report. Clusters older than three days are followed by a
 // mention of their owner, if the owners map has an entry for the name of the
-// cluster's "org-<name>" namespace.
-func Render(clusters []cortex.Cluster, errors []error, owners map[string]string) (string, error) {
+// cluster's "org-<name>" namespace. The age of a cluster is measured at now.
+func Render(clusters []cortex.Cluster, errors []error, owners map[string]string, now time.Time) (string, error) {
 	log.Println("Rendering report")
 
 	reportTemplate, _ := f.ReadFile("template.gotmpl")
@@ -191,7 +196,6 @@ func Render(clusters []cortex.Cluster, errors []error, owners map[string]string)
 
 	// Group clusters by age
 	// (more than 3 days, more than 1 day, more than 3 hours, rest).
-	now := time.Now().UTC()
 	for i := 0; i < len(clusters); i++ {
 		switch age := now.Sub(clusters[i].FirstTimestamp); {
 		case isOlderThanThreeDays(clusters[i], now):

@@ -146,7 +146,7 @@ func Test_RenderReport(t *testing.T) {
 			}
 
 			expected := string(expectedBytes)
-			report, err := Render(tt.clusters, tt.errors, tt.owners)
+			report, err := Render(tt.clusters, tt.errors, tt.owners, time.Now().UTC())
 			if err != nil {
 				t.Fatalf("expected err to be nil, got %s", err)
 			}
@@ -232,7 +232,7 @@ func Test_ResolveOwners(t *testing.T) {
 			return id, id != "", nil
 		}
 
-		owners, err := ResolveOwners(clusters, map[string]string{testErinName: "U09EXPLICIT"}, "example.com", lookup, nil)
+		owners, err := ResolveOwners(clusters, map[string]string{testErinName: "U09EXPLICIT"}, "example.com", time.Now().UTC(), lookup, nil)
 		if err != nil {
 			t.Fatalf("expected err to be nil, got %s", err)
 		}
@@ -261,7 +261,7 @@ func Test_ResolveOwners(t *testing.T) {
 			return id, id != "", nil
 		}
 
-		owners, err := ResolveOwners(clusters, nil, "example.com", lookup, nil)
+		owners, err := ResolveOwners(clusters, nil, "example.com", time.Now().UTC(), lookup, nil)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
 		}
@@ -273,9 +273,27 @@ func Test_ResolveOwners(t *testing.T) {
 		}
 	})
 
+	t.Run("The age of a cluster is measured at the given time", func(t *testing.T) {
+		var asked []string
+		lookup := func(email string) (string, bool, error) {
+			asked = append(asked, email)
+			return "", false, nil
+		}
+
+		// dave is two days old now, and four days old two days later.
+		later := time.Now().UTC().Add(2 * 24 * time.Hour)
+		_, err := ResolveOwners(clusters[4:5], nil, "example.com", later, lookup, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"dave@example.com"}, asked); diff != "" {
+			t.Fatalf("lookups differ (-want +got):\n%s", diff)
+		}
+	})
+
 	t.Run("The explicit owners are not changed", func(t *testing.T) {
 		explicit := map[string]string{"zed": "U04STUVWX"}
-		_, err := ResolveOwners(clusters, explicit, "example.com", func(email string) (string, bool, error) { id := directory[email]; return id, id != "", nil }, nil)
+		_, err := ResolveOwners(clusters, explicit, "example.com", time.Now().UTC(), func(email string) (string, bool, error) { id := directory[email]; return id, id != "", nil }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,7 +336,7 @@ func Test_ResolveOwners_Handle(t *testing.T) {
 			return handles[handle], nil
 		}
 
-		owners, err := ResolveOwners(clusters, map[string]string{testErinName: testErinID}, "example.com", email, byHandle)
+		owners, err := ResolveOwners(clusters, map[string]string{testErinName: testErinID}, "example.com", time.Now().UTC(), email, byHandle)
 		if err != nil {
 			t.Fatalf("expected err to be nil, got %s", err)
 		}
@@ -342,9 +360,12 @@ func Test_ResolveOwners_Handle(t *testing.T) {
 		}
 		byHandle := func(handle string) (string, error) { return "", errors.New("missing_scope") }
 
-		_, err := ResolveOwners(clusters, nil, "example.com", failing, byHandle)
+		_, err := ResolveOwners(clusters, nil, "example.com", time.Now().UTC(), failing, byHandle)
 		if err == nil || !strings.Contains(err.Error(), "missing_scope") || !strings.Contains(err.Error(), "ratelimited") {
 			t.Fatalf("expected both errors, got %v", err)
+		}
+		if strings.Contains(err.Error(), "\n") {
+			t.Fatalf("expected the errors on one line, got %q", err)
 		}
 	})
 
@@ -355,7 +376,7 @@ func Test_ResolveOwners_Handle(t *testing.T) {
 			return "", errors.New("missing_scope")
 		}
 
-		owners, err := ResolveOwners(clusters, nil, "example.com", email, byHandle)
+		owners, err := ResolveOwners(clusters, nil, "example.com", time.Now().UTC(), email, byHandle)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
 		}

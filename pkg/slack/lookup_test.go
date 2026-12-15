@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -299,5 +300,69 @@ func Test_FindByHandle_EndlessPages(t *testing.T) {
 	}
 	if requests != maxMembersPages {
 		t.Fatalf("expected %d requests to users.list, got %d", maxMembersPages, requests)
+	}
+}
+
+// rateLimitedServer answers the first limited requests with a 429 and the
+// Retry-After header, then with an unknown user.
+func rateLimitedServer(t *testing.T, retryAfter string, limited int, requests *int) *httptest.Server {
+	t.Helper()
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		if *requests <= limited {
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"user":{"id":"U01ABCDEF"}}`))
+	}))
+}
+
+func Test_LookupByEmail_RetriesOnceAfterShortRateLimit(t *testing.T) {
+	tests := []struct {
+		name             string
+		retryAfter       string
+		limited          int
+		expectedRequests int
+		expectedWaits    []time.Duration
+		expectError      bool
+	}{
+		{name: "Short wait is repeated", retryAfter: "2", limited: 1, expectedRequests: 2, expectedWaits: []time.Duration{2 * time.Second}},
+		{name: "Rate limited twice is an error", retryAfter: "2", limited: 2, expectedRequests: 2, expectedWaits: []time.Duration{2 * time.Second}, expectError: true},
+		{name: "Long wait is not waited for", retryAfter: "30", limited: 1, expectedRequests: 1, expectError: true},
+		{name: "No Retry-After header", limited: 1, expectedRequests: 1, expectError: true},
+		{name: "Retry-After is not a number", retryAfter: "soon", limited: 1, expectedRequests: 1, expectError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			server := rateLimitedServer(t, tt.retryAfter, tt.limited, &requests)
+			defer server.Close()
+
+			l, err := NewLookup(LookupConfig{Token: testSlackToken, BaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var waits []time.Duration
+			l.sleep = func(d time.Duration) { waits = append(waits, d) }
+
+			id, _, err := l.LookupByEmail("alice@example.com")
+			if tt.expectError && err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if !tt.expectError && (err != nil || id != testAliceID) {
+				t.Fatalf("expected the ID %s, got %q and %v", testAliceID, id, err)
+			}
+			if requests != tt.expectedRequests {
+				t.Fatalf("expected %d requests, got %d", tt.expectedRequests, requests)
+			}
+			if len(waits) != len(tt.expectedWaits) || (len(waits) == 1 && waits[0] != tt.expectedWaits[0]) {
+				t.Fatalf("expected the waits %v, got %v", tt.expectedWaits, waits)
+			}
+		})
 	}
 }

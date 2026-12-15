@@ -48,6 +48,8 @@ func (f *flag) Init(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.Owners, flagOwners, os.Getenv(env.OwnerSlackIDs), "Comma separated name=SLACKUSERID pairs. Clusters older than three days in the namespace org-<name> are reported with a mention of that user")
 	cmd.Flags().StringVar(&f.OwnerEmailDomain, flagOwnerEmailDomain, os.Getenv(env.OwnerEmailDomain), "Email domain of the owners, in lower case. If set, the owner of the org-<name> namespace of a cluster older than three days is looked up in Slack by <name>@<domain>, then by a Slack name equal to <name>. Entries of --owners win over the lookup")
 	cmd.Flags().StringVar(&f.SlackLookupToken, flagSlackLookupToken, os.Getenv(env.SlackLookupToken), "Slack token with the users:read.email and users:read scopes, used to look owners up by email address and by name")
+	// The default is the token from the environment. Do not print it in --help.
+	cmd.Flags().Lookup(flagSlackLookupToken).DefValue = ""
 	cmd.Flags().StringVar(&f.CortexEndpoint, flagCortexEndpoint, "https://prometheus-us-central1.grafana.net/api/prom", "Cortex endpoint URL")
 	cmd.Flags().StringVar(&f.CortexUsername, flagCortexUsername, os.Getenv(env.CortexUserName), "Cortex user ID")
 	cmd.Flags().StringVar(&f.CortexPassword, flagCortexPassword, os.Getenv(env.CortexPassword), "Cortex API token")

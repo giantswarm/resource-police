@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,11 @@ const (
 
 	// lookupTimeout bounds a single request to the Slack API.
 	lookupTimeout = 10 * time.Second
+
+	// maxRetryAfter is the longest wait after a rate limit that is worth it.
+	// Slack names the wait in the Retry-After header. A request is repeated once
+	// after a wait of up to this long, a longer wait is returned as an error.
+	maxRetryAfter = 10 * time.Second
 
 	// maxResponseSize bounds how much of a Slack API response is read.
 	maxResponseSize = 8 << 20
@@ -53,6 +59,9 @@ type Lookup struct {
 	token   string
 	baseURL string
 	client  *http.Client
+	// sleep waits before a rate limited request is repeated. It is time.Sleep
+	// except in tests.
+	sleep func(time.Duration)
 
 	// members caches the result of users.list for the lifetime of the Lookup.
 	members []member
@@ -71,6 +80,7 @@ func NewLookup(config LookupConfig) (*Lookup, error) {
 		token:   config.Token,
 		baseURL: config.BaseURL,
 		client:  &http.Client{Timeout: lookupTimeout},
+		sleep:   time.Sleep,
 	}
 
 	return l, nil
@@ -80,37 +90,53 @@ func NewLookup(config LookupConfig) (*Lookup, error) {
 // response. The values go into the body, not the URL, so they do not end up in
 // access logs. A failure of the HTTP request, like a rate limit, is returned
 // as an error. A failure reported by the API itself is not: it is part of the
-// body.
+// body. A request that is rate limited with a short Retry-After is repeated
+// once after that wait.
 func (l *Lookup) call(method string, form url.Values) ([]byte, error) {
+	body, retryAfter, err := l.post(method, form)
+	if retryAfter >= 0 && retryAfter <= maxRetryAfter {
+		log.Printf("Slack rate limited %s, waiting %s before trying again", method, retryAfter)
+		l.sleep(retryAfter)
+		body, _, err = l.post(method, form)
+	}
+
+	return body, err
+}
+
+// post sends one request. If Slack rate limits it and says how long to wait,
+// the wait is returned next to the error, otherwise it is -1.
+func (l *Lookup) post(method string, form url.Values) ([]byte, time.Duration, error) {
 	req, err := http.NewRequest(http.MethodPost, l.baseURL+"/"+method, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, microerror.Mask(err)
+		return nil, -1, microerror.Mask(err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Authorization", "Bearer "+l.token)
 
 	resp, err := l.client.Do(req)
 	if err != nil {
-		return nil, microerror.Mask(err)
+		return nil, -1, microerror.Mask(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		if after := resp.Header.Get("Retry-After"); after != "" {
-			return nil, microerror.Maskf(lookupFailedError, "rate limited by Slack, retry after %s seconds", after)
+		after := resp.Header.Get("Retry-After")
+		seconds, err := strconv.Atoi(after)
+		if err != nil || seconds < 0 {
+			return nil, -1, microerror.Maskf(lookupFailedError, "rate limited by Slack")
 		}
-		return nil, microerror.Maskf(lookupFailedError, "rate limited by Slack")
+		return nil, time.Duration(seconds) * time.Second, microerror.Maskf(lookupFailedError, "rate limited by Slack, retry after %s seconds", after)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, microerror.Maskf(lookupFailedError, "unexpected status %d from Slack", resp.StatusCode)
+		return nil, -1, microerror.Maskf(lookupFailedError, "unexpected status %d from Slack", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
-		return nil, microerror.Mask(err)
+		return nil, -1, microerror.Mask(err)
 	}
 
-	return body, nil
+	return body, -1, nil
 }
 
 type lookupResponse struct {

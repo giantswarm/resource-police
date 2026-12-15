@@ -1,6 +1,13 @@
 package report
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/giantswarm/resource-police/internal/env"
+)
 
 const (
 	testToken  = "xoxb-test"
@@ -76,5 +83,20 @@ func Test_Validate_OwnerLookup(t *testing.T) {
 				t.Fatalf("expected err to be nil, got %s", err)
 			}
 		})
+	}
+}
+
+func Test_Init_DoesNotPrintTheToken(t *testing.T) {
+	t.Setenv(env.SlackLookupToken, testToken)
+
+	f := &flag{}
+	cmd := &cobra.Command{}
+	f.Init(cmd)
+
+	if f.SlackLookupToken != testToken {
+		t.Fatalf("expected the token from the environment, got %q", f.SlackLookupToken)
+	}
+	if usage := cmd.Flags().FlagUsages(); strings.Contains(usage, testToken) {
+		t.Fatalf("the usage text prints the token:\n%s", usage)
 	}
 }

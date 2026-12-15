@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/giantswarm/microerror"
 	"github.com/giantswarm/micrologger"
@@ -63,24 +64,23 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 		}
 	}
 
+	// Both the lookup and the report measure the age of the clusters at this time.
+	now := time.Now().UTC()
+
 	if r.flag.OwnerEmailDomain != "" {
 		lookup, err := slack.NewLookup(slack.LookupConfig{Token: r.flag.SlackLookupToken})
 		if err != nil {
 			return microerror.Mask(err)
 		}
 
-		// A failed lookup must not stop the report. The clusters are
-		// listed anyway, and the failure is reported in the message.
-		byHandle := func(handle string) (string, error) {
-			return lookup.FindByHandle(handle, r.flag.OwnerEmailDomain)
-		}
-		owners, err = report.ResolveOwners(clusters, owners, r.flag.OwnerEmailDomain, lookup.LookupByEmail, byHandle)
-		if err != nil {
-			errors = append(errors, fmt.Errorf("could not look up the owners in Slack, mentions may be missing: %w", err))
+		var lookupErr error
+		owners, lookupErr = lookupOwners(clusters, owners, r.flag.OwnerEmailDomain, now, lookup)
+		if lookupErr != nil {
+			errors = append(errors, lookupErr)
 		}
 	}
 
-	report, err := report.Render(clusters, errors, owners)
+	report, err := report.Render(clusters, errors, owners, now)
 	if err != nil {
 		return microerror.Mask(err)
 	}
@@ -111,4 +111,21 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 	}
 
 	return nil
+}
+
+// lookupOwners extends the explicit owners by the members found in Slack. A
+// failed lookup must not stop the report: the clusters are listed anyway. So the
+// owners found so far are returned together with an error that belongs into the
+// message.
+func lookupOwners(clusters []cortex.Cluster, explicit map[string]string, domain string, now time.Time, lookup *slack.Lookup) (map[string]string, error) {
+	byHandle := func(handle string) (string, error) {
+		return lookup.FindByHandle(handle, domain)
+	}
+
+	owners, err := report.ResolveOwners(clusters, explicit, domain, now, lookup.LookupByEmail, byHandle)
+	if err != nil {
+		return owners, fmt.Errorf("could not look up the owners in Slack, mentions may be missing: %w", err)
+	}
+
+	return owners, nil
 }
